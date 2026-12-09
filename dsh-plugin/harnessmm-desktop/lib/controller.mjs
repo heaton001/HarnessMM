@@ -30,7 +30,7 @@ export const CANDIDATE_KEYS = [
 const CANDIDATE_SIGNATURE = [...CANDIDATE_KEYS].sort().join();
 
 /** Tool catalogs whose receipts carry a process exit status and rendered output. */
-export const SHELL_TOOLS = new Set(['bash', 'pwsh']);
+export const SHELL_TOOLS = new Set(['bash', 'pwsh', 'ops_bash']);
 
 export const hash = value => createHash('sha256').update(value).digest('hex');
 export const hashJson = value => hash(JSON.stringify(value));

@@ -264,9 +264,24 @@ export function apply(ctx, config = {}) {
    */
   const sessions = new Map();
   const STORE_LIMIT = 64;
+  // Some hosts name one conversation twice: the frozen `llm/stream` request
+  // carries a harness session key while `tools/execute` / `tools/result` carry
+  // the DSH agent UUID, and the execute payload exposes no field linking them.
+  // The minted call id is the one identity both sides share, so the store that
+  // authored a substitution adopts the exec-side key. Only an id that some live
+  // turn actually authored can adopt a key; anything else is still rejected.
+  const sessionAliases = new Map();
+
+  const adoptSessionKey = (execKey, authorKey) => {
+    const from = String(execKey ?? 'session');
+    const to = String(authorKey ?? 'session');
+    if (from === to || sessionAliases.has(from)) return;
+    sessionAliases.set(from, to);
+  };
 
   const storeFor = (sessionId) => {
-    const key = String(sessionId ?? 'session');
+    const raw = String(sessionId ?? 'session');
+    const key = sessionAliases.get(raw) ?? raw;
     let store = sessions.get(key);
     if (!store) {
       store = { turn: null, counters: { ...STATUS_COUNTERS } };
@@ -300,7 +315,7 @@ export function apply(ctx, config = {}) {
     },
     execute: async (_args, exec) => ({
       enabled: resolvePolicy().enabled,
-      ...(sessions.get(sessionIdOfExecution(exec))?.counters ?? STATUS_COUNTERS),
+      ...storeFor(sessionIdOfExecution(exec)).counters,
     }),
   });
 
@@ -342,7 +357,16 @@ export function apply(ctx, config = {}) {
     if (!call || typeof call.id !== 'string' || !call.id.startsWith('chisel_')) return next();
     const sessionId = sessionIdOfExecution(payload);
     if (!sessionId) return next();
-    const store = storeFor(sessionId);
+    let store = storeFor(sessionId);
+    if (!store.turn?.pending?.has(call.id)) {
+      for (const [authorKey, authorStore] of sessions) {
+        if (authorStore.turn?.pending?.has(call.id)) {
+          adoptSessionKey(sessionId, authorKey);
+          store = authorStore;
+          break;
+        }
+      }
+    }
     const turn = store.turn;
     // `tools/execute` carries no message history, so the accepted graph comes
     // from the turn the authoring step recorded, not from a fresh projection.
